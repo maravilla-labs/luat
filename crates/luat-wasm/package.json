@@ -1,6 +1,6 @@
 {
   "name": "@maravilla-labs/luat-wasm",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "WebAssembly build of the Luat templating engine",
   "type": "module",
   "main": "./luat.js",

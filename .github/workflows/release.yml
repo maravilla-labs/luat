@@ -73,13 +73,13 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           cd target/${{ matrix.target }}/release
-          tar czvf ../../luat-${{ github.ref_name }}-${{ matrix.target }}.tar.gz luat
+          tar czvf ../../../luat-${{ github.ref_name }}-${{ matrix.target }}.tar.gz luat
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
         run: |
           cd target/${{ matrix.target }}/release
-          Compress-Archive -Path luat.exe -DestinationPath ../../luat-${{ github.ref_name }}-${{ matrix.target }}.zip
+          Compress-Archive -Path luat.exe -DestinationPath ../../../luat-${{ github.ref_name }}-${{ matrix.target }}.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
