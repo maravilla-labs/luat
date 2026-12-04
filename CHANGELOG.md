@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
+### Added
+- **Sensitive content handler**: an embedder can install a `SensitiveHandler`
+  with `Engine::set_sensitive_handler`. Sensitive content is then not
+  evaluated. Every branch of `{!if}` is rendered and passed to `branch` with
+  the condition's source text; the body of `{!each}` is rendered once, with
+  the item and index unbound, and passed to `each` with the list's source
+  text; what the handler returns is written unescaped. The choice is made at
+  render time, so precompiled bundles work with and without a handler, and
+  without one the output is unchanged. `SensitiveBranch`, `SensitiveEach`,
+  `SensitiveValue`.
+- **Sensitive values** `{!expr}`: printed escaped like `{expr}`, or passed to
+  the handler's `value` as source text. Allowed in text only; in an
+  attribute value it is a compile error.
+
+### Fixed
+- In `<script>` tags that are not Lua, a brace that is not an expression no
+  longer drops the text before it, and `{!...}` stays literal.
+- The WebAssembly build compiles and links again.
+
 ## [0.2.0] - 2026-10-05
 
 ### Upgrading from 0.1
