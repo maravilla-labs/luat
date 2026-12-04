@@ -97,13 +97,18 @@ impl<R: ResourceResolver> Engine<R> {
     }
 
     /// Creates the per-request runtime table shared by a request's load
-    /// functions and templates (`context_stack`, `page_context`).
+    /// functions and templates (`context_stack`, `page_context`, and
+    /// `sensitive` when a sensitive handler is installed).
     pub(crate) fn new_request_runtime(&self) -> Result<Table> {
         let request_runtime = self.lua.create_table()?;
         let context_stack: Table = self.lua.create_sequence_from::<Table>(vec![])?;
         request_runtime.set("context_stack", context_stack)?;
         // Non-scoped page context for view_title etc.
         request_runtime.set("page_context", self.lua.create_table()?)?;
+        // Callbacks of the sensitive handler, when one is installed.
+        if let Some(sensitive) = self.sensitive_table()? {
+            request_runtime.set("sensitive", sensitive)?;
+        }
         Ok(request_runtime)
     }
 

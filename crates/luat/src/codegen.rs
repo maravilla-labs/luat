@@ -177,6 +177,8 @@ struct LuaCodeGenerator {
     current_line: usize,
     /// Source map being built.
     source_map: LuaSourceMap,
+    /// Number of sensitive branch closures emitted so far, for unique names.
+    sensitive_blocks: usize,
 }
 
 impl LuaCodeGenerator {
@@ -188,6 +190,7 @@ impl LuaCodeGenerator {
             local_vars: std::collections::HashSet::new(),
             current_line: 1,
             source_map: LuaSourceMap::new(),
+            sensitive_blocks: 0,
         }
     }
 
@@ -416,6 +419,19 @@ impl LuaCodeGenerator {
         self.dedent();
         self.write_line("end");
         self.write_line("");
+
+        // Runs a branch closure against a fresh buffer and returns what it
+        // wrote, for sensitive blocks handed to a sensitive handler.
+        for line in [
+            "local function __capture(fn)",
+            "  local buf = {}",
+            "  fn(function(content) table.insert(buf, tostring(content)) end)",
+            "  return table.concat(buf)",
+            "end",
+            "",
+        ] {
+            self.write_line(line);
+        }
         self.write_line("local exports = {}");
 
         Ok(())
@@ -435,6 +451,7 @@ impl LuaCodeGenerator {
                 expression,
                 escaped,
             } => self.generate_mustache_node(expression, *escaped),
+            IRNode::SensitiveValue { expression } => self.generate_sensitive_value(expression),
             IRNode::IfNode {
                 condition,
                 then_branch,
@@ -476,14 +493,18 @@ impl LuaCodeGenerator {
                 
                 // Look for mustache expressions in the script tag: {expression}
                 let mut offset = 0;
-                while let Some(start) = processed_content[offset..].find('{') {
-                    let real_start = offset + start;
+                // Where to look for the next `{`; behind `offset` after a
+                // brace that is left as literal text.
+                let mut search_from = 0;
+                while let Some(start) = processed_content[search_from..].find('{') {
+                    let real_start = search_from + start;
                     if let Some(end) = processed_content[real_start..].find('}') {
                         let real_end = real_start + end + 1;
                         let expr = &processed_content[real_start + 1..real_end - 1].trim();
                         
                         // Skip if this isn't a mustache expression (could be part of an HTML attribute)
-                        if !expr.is_empty() && !expr.contains('<') && !expr.contains('>') {
+                        // `{!...}` is plain script text (a JS negation), never a sensitive value.
+                        if !expr.is_empty() && !expr.starts_with('!') && !expr.contains('<') && !expr.contains('>') {
                             // Get the value from the context
                             self.write_line(&format!(
                                 "__write(\"{}\")",
@@ -491,8 +512,9 @@ impl LuaCodeGenerator {
                             ));
                             self.write_line(&format!("__write(smart_tostring({}))", expr));
                             offset = real_end;
+                            search_from = real_end;
                         } else {
-                            offset = real_start + 1; // Skip this { and continue
+                            search_from = real_start + 1; // Leave this { as text and continue
                         }
                     } else {
                         // No closing }, just output the rest
@@ -562,12 +584,11 @@ impl LuaCodeGenerator {
         else_branch: Option<&Vec<IRNode>>,
         sensitive: bool,
     ) -> Result<()> {
-        let source_line = condition.span.line;
-
         if sensitive {
-            self.write_line("__write(\"<!-- sensitive -->\")");
-            self.write_line("-- sensitive");
+            return self.generate_sensitive_if_node(condition, then_branch, else_branch);
         }
+
+        let source_line = condition.span.line;
 
         self.write_line_with_source(&format!("if {} then", condition.content.trim()), source_line);
         self.indent();
@@ -585,6 +606,108 @@ impl LuaCodeGenerator {
         Ok(())
     }
 
+    /// Emits a `{!if}` block. Each branch becomes a closure, emitted once.
+    /// At render time, a sensitive handler in `runtime.sensitive` gets the
+    /// condition text and the rendered branches (the condition is not
+    /// evaluated); without one the block renders inline, after the
+    /// `<!-- sensitive -->` comment.
+    fn generate_sensitive_if_node(
+        &mut self,
+        condition: &Expression,
+        then_branch: &[IRNode],
+        else_branch: Option<&Vec<IRNode>>,
+    ) -> Result<()> {
+        let source_line = condition.span.line;
+        let condition_src = condition.content.trim();
+
+        self.sensitive_blocks += 1;
+        let then_fn = format!("__sb{}", self.sensitive_blocks);
+        let else_fn = else_branch.map(|_| {
+            self.sensitive_blocks += 1;
+            format!("__sb{}", self.sensitive_blocks)
+        });
+
+        // Scoped, so the closures and `__sh` never pile up as locals of the
+        // enclosing function.
+        self.write_line("do");
+        self.indent();
+        self.write_line("-- sensitive");
+
+        self.write_line(&format!("local function {}(__write)", then_fn));
+        self.indent();
+        self.generate_nodes(then_branch)?;
+        self.dedent();
+        self.write_line("end");
+
+        if let (Some(else_nodes), Some(else_fn)) = (else_branch, &else_fn) {
+            self.write_line(&format!("local function {}(__write)", else_fn));
+            self.indent();
+            self.generate_nodes(else_nodes)?;
+            self.dedent();
+            self.write_line("end");
+        }
+
+        self.write_line("local __sh = runtime.sensitive");
+        self.write_line("if __sh then");
+        self.indent();
+        let else_capture = match &else_fn {
+            Some(name) => format!("__capture({})", name),
+            None => "nil".to_string(),
+        };
+        self.write_line_with_source(
+            &format!(
+                "__write(__sh.branch({}, __capture({}), {}, {}))",
+                lua_string_literal(condition_src),
+                then_fn,
+                else_capture,
+                source_line
+            ),
+            source_line,
+        );
+        self.dedent();
+        self.write_line("else");
+        self.indent();
+        self.write_line("__write(\"<!-- sensitive -->\")");
+        let inline_else = match &else_fn {
+            Some(name) => format!(" else {}(__write)", name),
+            None => String::new(),
+        };
+        self.write_line_with_source(
+            &format!("if {} then {}(__write){} end", condition_src, then_fn, inline_else),
+            source_line,
+        );
+        self.dedent();
+        self.write_line("end");
+        self.dedent();
+        self.write_line("end");
+        Ok(())
+    }
+
+    /// Emits a `{!expr}` value: handed to the sensitive handler as text when
+    /// there is one, otherwise printed escaped like `{expr}`.
+    fn generate_sensitive_value(&mut self, expression: &Expression) -> Result<()> {
+        let expr = expression.content.trim();
+        let source_line = expression.span.line;
+
+        self.write_line_with_source("if runtime.sensitive then", source_line);
+        self.indent();
+        self.write_line_with_source(
+            &format!(
+                "__write(runtime.sensitive.value({}, {}))",
+                lua_string_literal(expr),
+                source_line
+            ),
+            source_line,
+        );
+        self.dedent();
+        self.write_line("else");
+        self.indent();
+        self.generate_mustache_node(expression, true)?;
+        self.dedent();
+        self.write_line("end");
+        Ok(())
+    }
+
     fn generate_each_node(
         &mut self,
         list_expr: &Expression,
@@ -594,12 +717,105 @@ impl LuaCodeGenerator {
         empty: Option<&Vec<IRNode>>,
         sensitive: bool,
     ) -> Result<()> {
-        let source_line = list_expr.span.line;
-
-        if sensitive {
-            self.write_line("__write(\"<!-- sensitive -->\")");
-            self.write_line("-- sensitive");
+        if !sensitive {
+            return self.generate_each_inline(list_expr, item_id, index_id, body, empty);
         }
+
+        let source_line = list_expr.span.line;
+        let list_src = list_expr.content.trim();
+
+        // Scoped, like a sensitive `if`. The closures are only used when a
+        // sensitive handler is installed; the inline path is the plain loop.
+        self.write_line("do");
+        self.indent();
+        self.write_line("-- sensitive");
+        self.write_line("local __sh = runtime.sensitive");
+        self.write_line("if __sh then");
+        self.indent();
+
+        // The body is rendered once, as a pattern: the item and index are
+        // unbound, and `props` does not resolve them either.
+        self.sensitive_blocks += 1;
+        let body_fn = format!("__sb{}", self.sensitive_blocks);
+        self.write_line(&format!("local function {}(__write)", body_fn));
+        self.indent();
+        let mut names = vec![item_id.to_string()];
+        if let Some(idx) = index_id {
+            names.push(idx.clone());
+        }
+        self.write_line(&format!("local {}", names.join(", ")));
+        let unbound = names
+            .iter()
+            .map(|n| format!("k == {}", lua_string_literal(n)))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        self.write_line("local __old_props = props");
+        self.write_line(&format!(
+            "props = setmetatable({{}}, {{__index = function(_, k) if {} then return nil end return __old_props[k] end}})",
+            unbound
+        ));
+        for n in &names {
+            self.local_vars.insert(n.clone());
+        }
+        self.generate_nodes(body)?;
+        for n in &names {
+            self.local_vars.remove(n);
+        }
+        self.write_line("props = __old_props");
+        self.dedent();
+        self.write_line("end");
+
+        let empty_arg = match empty {
+            Some(empty_nodes) => {
+                self.sensitive_blocks += 1;
+                let empty_fn = format!("__sb{}", self.sensitive_blocks);
+                self.write_line(&format!("local function {}(__write)", empty_fn));
+                self.indent();
+                self.generate_nodes(empty_nodes)?;
+                self.dedent();
+                self.write_line("end");
+                format!("__capture({})", empty_fn)
+            }
+            None => "nil".to_string(),
+        };
+        let index_arg = match index_id {
+            Some(idx) => lua_string_literal(idx),
+            None => "nil".to_string(),
+        };
+        self.write_line_with_source(
+            &format!(
+                "__write(__sh.each({}, {}, {}, __capture({}), {}, {}))",
+                lua_string_literal(list_src),
+                lua_string_literal(item_id),
+                index_arg,
+                body_fn,
+                empty_arg,
+                source_line
+            ),
+            source_line,
+        );
+        self.dedent();
+        self.write_line("else");
+        self.indent();
+        self.write_line("__write(\"<!-- sensitive -->\")");
+        self.generate_each_inline(list_expr, item_id, index_id, body, empty)?;
+        self.dedent();
+        self.write_line("end");
+        self.dedent();
+        self.write_line("end");
+        Ok(())
+    }
+
+    /// The plain loop: evaluates the list and renders the body per item.
+    fn generate_each_inline(
+        &mut self,
+        list_expr: &Expression,
+        item_id: &str,
+        index_id: Option<&String>,
+        body: &[IRNode],
+        empty: Option<&Vec<IRNode>>,
+    ) -> Result<()> {
+        let source_line = list_expr.span.line;
 
         self.write_line_with_source(
             &format!("local __list = {} or {{}}", list_expr.content.trim()),
@@ -922,6 +1138,31 @@ pub fn escape_lua_string(s: &str) -> String {
         .replace("\n", "\\n")
         .replace("\r", "\\r")
         .replace("\t", "\\t")
+}
+
+/// Quotes arbitrary text as a Lua string literal that reads back byte for
+/// byte: quotes, backslashes and control characters are escaped, so no
+/// input can end the literal early or break the line.
+fn lua_string_literal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_control() => {
+                let mut buf = [0u8; 4];
+                for b in c.encode_utf8(&mut buf).bytes() {
+                    out.push_str(&format!("\\{:03}", b));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn component_prop_setter(name: &str) -> String {

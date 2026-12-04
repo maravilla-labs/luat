@@ -564,6 +564,10 @@ fn parse_node(pair: pest::iterators::Pair<Rule>) -> Result<Node> {
             content: pair.as_str().replace("\\{", "{").replace("\\}", "}"),
         }),
         Rule::mustache => parse_mustache(pair),
+        Rule::sensitive_mustache => match parse_mustache(pair)? {
+            Node::MustacheNode { expression } => Ok(Node::SensitiveMustache { expression }),
+            other => Ok(other),
+        },
         Rule::raw_html => parse_raw_html(pair),
         Rule::local_const => parse_local_const(pair),
         Rule::render_children => parse_render_children(pair),
@@ -1185,6 +1189,7 @@ fn parse_attribute(pair: pest::iterators::Pair<Rule>) -> Result<Attribute> {
                     Rule::attr_value => {
                         // Handle the attr_value wrapper which contains quoted_string, unquoted_value, or mustache_attr
                         for value_pair in inner_pair.into_inner() {
+                            reject_sensitive_in_attribute(&value_pair)?;
                             match value_pair.as_rule() {
                                 Rule::quoted_string => {
                                     let full = value_pair.as_str();
@@ -1265,6 +1270,30 @@ fn parse_attribute(pair: pest::iterators::Pair<Rule>) -> Result<Attribute> {
         file: None,
         source_context: None,
     })
+}
+
+/// `{!expr}` is only allowed in text. In an attribute value it would reach
+/// the generated Lua as `!expr`, so reject it with a clear message instead.
+fn reject_sensitive_in_attribute(value: &pest::iterators::Pair<Rule>) -> Result<()> {
+    let sensitive = value.clone().into_inner().flatten().chain(std::iter::once(value.clone())).find(|p| {
+        matches!(p.as_rule(), Rule::mustache_attr | Rule::mustache_in_string)
+            && p.clone()
+                .into_inner()
+                .any(|e| e.as_rule() == Rule::expr && e.as_str().trim_start().starts_with('!'))
+    });
+    match sensitive {
+        Some(p) => {
+            let (line, column) = p.as_span().start_pos().line_col();
+            Err(LuatError::ParseError {
+                message: "a sensitive value `{!expr}` is only allowed in text, not in an attribute value".to_string(),
+                line,
+                column,
+                file: None,
+                source_context: None,
+            })
+        }
+        None => Ok(()),
+    }
 }
 
 fn pair_to_span(pair: &pest::iterators::Pair<Rule>) -> Span {

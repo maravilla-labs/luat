@@ -23,6 +23,7 @@ template_node = {
     if_block |
     sensitive_each_block |
     sensitive_if_block |
+    sensitive_mustache |
     html_comment |
     luat_line_comment |
     luat_comment |
@@ -119,6 +120,9 @@ sensitive_if_start = { "{!if" ~ ws+ ~ expr ~ ws* ~ "}" }
 
 sensitive_each_block = { sensitive_each_start ~ ws* ~ template_node* ~ ws* ~ (each_empty ~ ws* ~ template_node* ~ ws*)? ~ each_end }
 sensitive_each_start = { "{!each" ~ ws+ ~ expr ~ ws+ ~ "as" ~ ws+ ~ ident ~ (ws* ~ "," ~ ws* ~ ident)? ~ ws* ~ "}" }
+
+// Sensitive value `{!expr}`: printed like `{expr}` unless a sensitive handler defers it
+sensitive_mustache = { "{!" ~ ws* ~ expr ~ ws* ~ "}" }
 
 // Expressions and special blocks
 mustache = { "{" ~ ws* ~ !("#" | ":" | "/" | "@" | "!") ~ expr ~ ws* ~ "}" }

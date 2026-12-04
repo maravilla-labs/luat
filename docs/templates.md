@@ -75,3 +75,113 @@ built with `Engine::to_value`) and `json.decode` turn `null` into `nil`.
 An absent field and a `null` field read alike, so `props.title or ""`
 covers both. In an array a `null` leaves a hole at its position; the other
 elements keep their indices.
+
+## Sensitive content
+
+Content that should not be decided while the template renders is marked
+with `!` instead of `#`:
+
+```luat
+{!if user}
+  <p>Hello {!user.name}</p>
+{:else if guest}
+  <p>Welcome, guest</p>
+{:else}
+  <a href="/login">Sign in</a>
+{/if}
+
+{!each orders as order, i}
+  <li>{!order.id}</li>
+{:empty}
+  <li>No orders</li>
+{/each}
+
+<p>{!account.balance}</p>
+```
+
+| Form | Closes with | Like |
+|------|-------------|------|
+| `{!if condition}` | `{/if}` | `{#if}` |
+| `{!each list as item, i}` | `{/each}` | `{#each}` |
+| `{!expression}` | | `{expression}` |
+
+`{:else if}`, `{:else}` and `{:empty}` work as in the normal blocks.
+`{!expression}` is allowed in text position only, not in attribute values.
+
+### Without a handler
+
+By default sensitive content renders like its normal counterpart.
+`{!if}` and `{!each}` are preceded by the HTML comment
+`<!-- sensitive -->` in the output. `{!expression}` renders exactly like
+`{expression}` (HTML-escaped), with no comment.
+
+### With a handler
+
+An application that embeds the engine in Rust can take over sensitive
+content by installing a `SensitiveHandler`:
+
+```rust
+pub struct SensitiveBranch<'a> {
+    pub condition: &'a str,
+    pub then_html: &'a str,
+    pub else_html: Option<&'a str>,
+    pub line: usize,
+}
+
+pub struct SensitiveValue<'a> {
+    pub expression: &'a str,
+    pub line: usize,
+}
+
+pub struct SensitiveEach<'a> {
+    pub list: &'a str,
+    pub item: &'a str,
+    pub index: Option<&'a str>,
+    pub body_html: &'a str,
+    pub empty_html: Option<&'a str>,
+    pub line: usize,
+}
+
+pub trait SensitiveHandler {
+    fn branch(&self, block: SensitiveBranch<'_>) -> Result<String>;
+    fn each(&self, block: SensitiveEach<'_>) -> Result<String>;
+    fn value(&self, hole: SensitiveValue<'_>) -> Result<String>;
+}
+
+engine.set_sensitive_handler(Some(handler)); // None removes it
+```
+
+With a handler installed:
+
+- The condition of `{!if}` is not evaluated. Every branch is rendered, and
+  `branch` receives the condition's source text, the rendered HTML of the
+  then-branch and the rendered HTML of the else-branch, if there is one.
+- The string the handler returns is written to the output as-is, without
+  escaping. The handler decides what the block becomes, for example a
+  placeholder that a later stage resolves.
+- `{!expression}` is not evaluated either. `value` receives the
+  expression's source text and returns the string to write, unescaped. The
+  handler is responsible for escaping.
+- An `{:else if}` chain is a nested block. The handler is called once per
+  level, innermost first, and the outer call receives the inner result
+  inside its `else_html`.
+- `{!each}` is not evaluated either. The list expression is not run and no
+  loop happens. The body is rendered once, as a pattern, with the item and
+  index variables unbound (`nil`), and likewise the `{:empty}` branch.
+  `each` receives the list's source text, the item and index names, the
+  rendered body and the rendered empty branch, if there is one. Sensitive
+  content inside the body is handled first, so the outer call receives its
+  results inside `body_html`. Nested `{!each}` blocks work the same way.
+- Inside a deferred `{!each}`, write item data as `{!item.field}` and
+  `{!if item.flag}`, so it reaches the handler as text. A plain
+  `{item.field}` is evaluated while the pattern renders, when the item is
+  `nil`, and fails the render. Other data, such as `{props.title}`, renders
+  into the pattern as usual. `props.item` is `nil` there too.
+
+The choice is made at render time, so the same compiled templates and
+bundles work with and without a handler.
+
+Because every branch is rendered when a handler is installed, a branch
+must not rely on its condition being true. `{!if user}{user.name}{/if}`
+fails with a handler when `user` is `nil`, since the branch is rendered
+anyway. Write `{!if user}{!user.name}{/if}` so the value is deferred too.

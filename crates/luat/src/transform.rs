@@ -59,6 +59,11 @@ pub enum IRNode {
         /// If true, HTML-escape the output.
         escaped: bool,
     },
+    /// A sensitive value `{!expression}`.
+    SensitiveValue {
+        /// The expression to evaluate, or to hand to a sensitive handler.
+        expression: Expression,
+    },
     /// A conditional block.
     IfNode {
         /// The condition expression.
@@ -67,7 +72,7 @@ pub enum IRNode {
         then_branch: Vec<IRNode>,
         /// Nodes to render when falsy.
         else_branch: Option<Vec<IRNode>>,
-        /// If true, preserve whitespace.
+        /// True for `{!if}` / `{!each}`: the block is sensitive content.
         sensitive: bool,
     },
     /// An iteration block.
@@ -82,7 +87,7 @@ pub enum IRNode {
         body: Vec<IRNode>,
         /// Nodes to render when list is empty.
         empty: Option<Vec<IRNode>>,
-        /// If true, preserve whitespace.
+        /// True for `{!if}` / `{!each}`: the block is sensitive content.
         sensitive: bool,
     },
     /// Local constant declaration `{@local}`.
@@ -224,6 +229,8 @@ fn transform_node(
             }))
         }
         
+        Node::SensitiveMustache { expression } => Ok(Some(IRNode::SensitiveValue { expression })),
+
         Node::RawHtml { expression } => {
             Ok(Some(IRNode::MustacheNode {
                 expression,

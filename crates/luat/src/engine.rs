@@ -52,7 +52,11 @@ use crate::parser::parse_template;
 use crate::resolver::*;
 use crate::transform::*;
 use crate::transform::validate_ir;
+use crate::sensitive::{SensitiveBranch, SensitiveEach, SensitiveHandler, SensitiveValue};
 use crate::sourcemap::BundleSourceMap;
+
+/// Lua registry key under which the sensitive-handler table is kept.
+const SENSITIVE_REGISTRY_KEY: &str = "luat.sensitive_handler";
 use mlua::LuaSerdeExt;
 use mlua::{Lua, Table, Value};
 use std::collections::HashMap;
@@ -1116,8 +1120,10 @@ impl<R: ResourceResolver> Engine<R> {
             props.set(key.clone(), value.clone())?;
         }
 
-        // Call the render function directly
-        let result: String = render_func.call(props)?;
+        // Call the render function directly, with a runtime so a sensitive
+        // handler applies here as well
+        let runtime = self.new_request_runtime()?;
+        let result: String = render_func.call((props, runtime))?;
 
         Ok(result)
     }
@@ -1638,6 +1644,83 @@ _G.__bundle_debug = {
         // traceback); guest code only sees the flag.
         self.lua.globals().set("__DEV_MODE", enabled)?;
         Ok(())
+    }
+
+    /// Installs (or, with `None`, removes) the handler for sensitive content.
+    ///
+    /// Without a handler, `{!if}` and `{!each}` blocks render like `{#if}` blocks (after a
+    /// `<!-- sensitive -->` comment) and `{!expr}` renders like `{expr}`.
+    /// With one, sensitive blocks are not evaluated: each branch (or, for
+    /// `{!each}`, the body as a pattern) is rendered to a string and passed to
+    /// the handler with the source text of the condition or list, and what
+    /// the handler returns is written unescaped. See [`SensitiveHandler`].
+    ///
+    /// The setting applies to every later render, including precompiled
+    /// bundles. An error returned by the handler fails the render.
+    pub fn set_sensitive_handler(&self, handler: Option<SharedPtr<dyn SensitiveHandler>>) -> Result<()> {
+        let Some(handler) = handler else {
+            self.lua.unset_named_registry_value(SENSITIVE_REGISTRY_KEY)?;
+            return Ok(());
+        };
+
+        let on_branch = handler.clone();
+        let branch = self.lua.create_function(
+            move |_, (condition, then_html, else_html, line): (String, String, Option<String>, i64)| {
+                on_branch
+                    .branch(SensitiveBranch {
+                        condition: &condition,
+                        then_html: &then_html,
+                        else_html: else_html.as_deref(),
+                        line: usize::try_from(line).unwrap_or(0),
+                    })
+                    .map_err(|e| mlua::Error::runtime(e.to_string()))
+            },
+        )?;
+        let on_each = handler.clone();
+        let each = self.lua.create_function(
+            move |_,
+                  (list, item, index, body_html, empty_html, line): (
+                String,
+                String,
+                Option<String>,
+                String,
+                Option<String>,
+                i64,
+            )| {
+                on_each
+                    .each(SensitiveEach {
+                        list: &list,
+                        item: &item,
+                        index: index.as_deref(),
+                        body_html: &body_html,
+                        empty_html: empty_html.as_deref(),
+                        line: usize::try_from(line).unwrap_or(0),
+                    })
+                    .map_err(|e| mlua::Error::runtime(e.to_string()))
+            },
+        )?;
+        let on_value = handler;
+        let value = self.lua.create_function(move |_, (expression, line): (String, i64)| {
+            on_value
+                .value(SensitiveValue {
+                    expression: &expression,
+                    line: usize::try_from(line).unwrap_or(0),
+                })
+                .map_err(|e| mlua::Error::runtime(e.to_string()))
+        })?;
+
+        let table = self.lua.create_table()?;
+        table.set("branch", branch)?;
+        table.set("each", each)?;
+        table.set("value", value)?;
+        self.lua.set_named_registry_value(SENSITIVE_REGISTRY_KEY, table)?;
+        Ok(())
+    }
+
+    /// The table of sensitive-handler callbacks, when a handler is installed.
+    /// Templates read it as `runtime.sensitive`.
+    pub(crate) fn sensitive_table(&self) -> Result<Option<Table>> {
+        Ok(self.lua.named_registry_value::<Option<Table>>(SENSITIVE_REGISTRY_KEY)?)
     }
 
     /// Whether development mode is on. Outside development mode, clients get

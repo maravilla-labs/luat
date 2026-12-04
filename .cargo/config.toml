@@ -12,3 +12,10 @@ rustflags = [
     # Target web environment only (avoids Node.js-specific code)
     "-C", "link-arg=-sENVIRONMENT=web",
 ]
+
+# The Rust emscripten target uses WebAssembly exceptions. The bundled Lua is
+# C++ built with JS exceptions by default, which then fails to link
+# (`undefined symbol: __cxa_find_matching_catch_3`), so build it the same way.
+[env]
+CFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions"
+CXXFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions"

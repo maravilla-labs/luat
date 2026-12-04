@@ -50,6 +50,15 @@ pub enum Node {
         /// The Lua expression to evaluate and render.
         expression: Expression,
     },
+    /// A sensitive value `{!expression}`.
+    ///
+    /// Printed escaped like `MustacheNode`, unless the engine has a
+    /// [`SensitiveHandler`](crate::sensitive::SensitiveHandler), which then
+    /// receives the expression text instead of its value.
+    SensitiveMustache {
+        /// The Lua expression.
+        expression: Expression,
+    },
     /// HTML comment that may contain dynamic expressions.
     ///
     /// Comments like `<!-- {expr} -->` preserve expressions for output.
@@ -81,9 +90,11 @@ pub enum Node {
         /// Optional nodes to render when the list is empty (`{:empty}`).
         empty: Option<Vec<Node>>,
     },
-    /// Whitespace-sensitive conditional block `{#sif condition}...{/sif}`.
+    /// Sensitive conditional block `{!if condition}...{/if}`.
     ///
-    /// Like `IfBlock` but preserves exact whitespace in output.
+    /// Renders like `IfBlock` after a `<!-- sensitive -->` comment, unless
+    /// the engine has a [`SensitiveHandler`](crate::sensitive::SensitiveHandler),
+    /// which then receives the condition and every rendered branch.
     SensitiveIfBlock {
         /// The Lua expression to evaluate as a boolean.
         condition: Expression,
@@ -92,9 +103,9 @@ pub enum Node {
         /// Optional nodes to render when condition is falsy.
         else_branch: Option<Vec<Node>>,
     },
-    /// Whitespace-sensitive iteration block `{#seach list as item}...{/seach}`.
+    /// Sensitive iteration block `{!each list as item}...{/each}`.
     ///
-    /// Like `EachBlock` but preserves exact whitespace in output.
+    /// Renders like `EachBlock` after a `<!-- sensitive -->` comment.
     SensitiveEachBlock {
         /// The Lua expression that evaluates to an iterable.
         list_expr: Expression,

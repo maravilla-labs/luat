@@ -49,6 +49,8 @@ pub mod codegen;
 pub mod dependencies;
 /// Main template engine.
 pub mod engine;
+/// Render-time handling of sensitive content.
+pub mod sensitive;
 
 mod respond;
 /// Resource resolution (filesystem, memory).
@@ -132,6 +134,7 @@ pub use engine::*;
 pub use resolver::*;
 pub use error::*;
 pub use cache::*;
+pub use sensitive::{SensitiveBranch, SensitiveEach, SensitiveHandler, SensitiveValue};
 pub use request::LuatRequest;
 pub use response::{Headers, LuatResponse};
 pub use ctx_helpers::{parse_cookie_header, CookieJar, HttpError};
