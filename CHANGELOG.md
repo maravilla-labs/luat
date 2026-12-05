@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-05
+
 ### Added
 - **Page language in the app shell**: `ctx.setLang(tag)` (load functions, handlers, actions) names the page's
   language; only a BCP 47 tag passes. It travels as the engine header `x-luat-lang` (still closed to
