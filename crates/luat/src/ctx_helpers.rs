@@ -4,7 +4,7 @@
 
 //! Request-scoped helpers shared by load functions, API handlers and form
 //! actions: `ctx.setCookie`, `ctx.deleteCookie`, `ctx.setHeader`,
-//! `ctx.appendHeader`, `ctx.setStatus` and `ctx.error`.
+//! `ctx.appendHeader`, `ctx.setLang`, `ctx.setStatus` and `ctx.error`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -156,6 +156,18 @@ pub(crate) fn install(lua: &Lua, ctx: &Table, jar: &CookieJar, kind: HandlerKind
         })?,
     )?;
 
+    // the PAGE LANGUAGE: the one way a handler reaches the engine's `x-luat-lang` (which `setHeader` refuses, like every
+    // `x-luat-*` header). Only a BCP 47 tag passes; finalize prints it into the shell and never sends the header.
+    let lang_jar = jar.clone();
+    ctx.set(
+        "setLang",
+        lua.create_function(move |_, tag: String| {
+            let tag = validate_lang(&tag).map_err(mlua::Error::runtime)?;
+            lang_jar.set_header(crate::app_shell::LANG_HEADER, &tag);
+            Ok(())
+        })?,
+    )?;
+
     let status_jar = jar.clone();
     ctx.set(
         "setStatus",
@@ -227,6 +239,13 @@ pub(crate) fn validate_header(func: &str, name: &str, value: &str) -> Result<(),
         return Err(format!("ctx.{func}: invalid value for header {name:?}"));
     }
     Ok(())
+}
+
+/// Checks a tag passed to `ctx.setLang`: a BCP 47 language tag (`app_shell::page_lang`), returned trimmed.
+pub(crate) fn validate_lang(tag: &str) -> Result<String, String> {
+    crate::app_shell::page_lang(tag)
+        .map(str::to_string)
+        .ok_or_else(|| format!("ctx.setLang: {tag:?} is not a language tag (BCP 47, e.g. \"de\" or \"de-CH\")"))
 }
 
 /// Checks a status passed to `ctx.setStatus`: 200-299 or 400-599.
@@ -501,6 +520,38 @@ mod tests {
         assert!(validate_status(301).is_err());
         assert!(validate_status(100).is_err());
         assert!(validate_status(600).is_err());
+    }
+
+    #[test]
+    fn set_lang_names_the_page_language_that_set_header_may_not() {
+        use crate::app_shell::{finalize, AppShell, ShellOptions, LANG_HEADER};
+        use crate::request::LuatRequest;
+        use crate::response::LuatResponse;
+
+        let lua = Lua::new();
+        let ctx = lua.create_table().unwrap();
+        let jar = CookieJar::new();
+        install(&lua, &ctx, &jar, HandlerKind::Load).unwrap();
+
+        // the engine header stays closed to setHeader; setLang is the way in, and validates the tag
+        let set_header: mlua::Function = ctx.get("setHeader").unwrap();
+        assert!(set_header.call::<()>(("x-luat-lang", "de")).is_err());
+        let set_lang: mlua::Function = ctx.get("setLang").unwrap();
+        assert!(set_lang.call::<()>("de\"><script>").is_err());
+        assert!(set_lang.call::<()>("english").is_err());
+        set_lang.call::<()>("en").unwrap();
+        set_lang.call::<()>(" de-CH ").unwrap(); // the last call wins, trimmed
+
+        // the jar's headers go onto the page response, and finalize prints the language into the shell without sending it
+        let headers = jar.take_headers();
+        assert_eq!(headers, [(LANG_HEADER.to_string(), "de-CH".to_string())]);
+        let mut page = LuatResponse::html(200, "<p>x</p>");
+        for (name, value) in headers {
+            page.headers_mut().append(name, value);
+        }
+        let out = finalize(page, &LuatRequest::new("/de", "GET"), &AppShell::new("<html lang=\"en\">%luat.body%</html>"), &ShellOptions::default());
+        assert_eq!(std::str::from_utf8(&out.body).unwrap(), "<html lang=\"de-CH\"><p>x</p></html>");
+        assert!(!out.headers.contains(LANG_HEADER));
     }
 
     #[test]

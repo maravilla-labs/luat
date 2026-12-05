@@ -37,6 +37,7 @@ This document describes the high-level architecture of Luat. The core idea: the 
     - Any method with query: `GET /todos?/refresh` or `POST /todos?/delete`
   - **Response**: When an action template renders, the engine returns HTML with `x-luat-fragment` header so adapters skip wrapping it in `app.html`. This enables HTMX-style partial updates.
   - **Props**: Action templates receive the action result as `props` (e.g., `{props.message}`, `{props.error}`).
+- **App shell** (`src/app.html`, `luat::finalize`): `%luat.title%` (the page's `view_title`, escaped), `%luat.head%`, `%luat.body%` and `%luat.lang%`. The page's LANGUAGE is named with `ctx.setLang("de")` (e.g. in a layout loader; only a BCP 47 tag passes, `page_lang`), which sets the engine header `x-luat-lang` (closed to `ctx.setHeader`, like every `x-luat-*` header); finalize consumes it (never sent) and prints `en` when the page named none. A shell without `%luat.lang%` gets the language on its `<html>` element instead (its `lang` value is replaced), so `<html lang="en">` is a shell that is correct on every Luat version.
 
 ## Bundling and Production
 

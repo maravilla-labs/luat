@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Page language in the app shell**: `ctx.setLang(tag)` (load functions, handlers, actions) names the page's
+  language; only a BCP 47 tag passes. It travels as the engine header `x-luat-lang` (still closed to
+  `ctx.setHeader`), which `finalize` consumes and prints as `%luat.lang%` (default `en`) or, in a shell without
+  the placeholder, as the `lang` of its `<html>` element. `AppShell::render_with_lang`, `app_shell::page_lang`,
+  `LANG_HEADER`.
+
 ## [0.3.1] - 2026-12-05
 
 ### Fixed

@@ -57,6 +57,10 @@ end
   `redirect`), the framing headers `Content-Length`, `Transfer-Encoding`,
   `Connection`, `Keep-Alive`, `Upgrade`, `Trailer`, and the engine's own
   `x-luat-*` headers.
+- `ctx.setLang(tag)` names the page's language: the app shell's `%luat.lang%`, or the `lang` of its `<html>`
+  element when it has no placeholder (default `en`). Only a BCP 47 tag (`de`, `de-CH`, `zh-Hant`) is accepted;
+  anything else raises an error. Feature-test it (`if ctx.setLang then ... end`) to stay compatible with older
+  versions, which do not have it.
 - `Content-Type` may be set; pages default to `text/html; charset=utf-8`.
 - Headers are added to the response when the request succeeds. When it
   fails (`ctx.error` or an error in a handler or template), the error
