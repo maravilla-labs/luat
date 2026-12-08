@@ -185,3 +185,12 @@ Because every branch is rendered when a handler is installed, a branch
 must not rely on its condition being true. `{!if user}{user.name}{/if}`
 fails with a handler when `user` is `nil`, since the branch is rendered
 anyway. Write `{!if user}{!user.name}{/if}` so the value is deferred too.
+
+### Telling the host
+
+A page response reports sensitive content with the engine header
+`x-luat-sensitive: 1` (`luat::SENSITIVE_HEADER`) when the page, its layouts
+or any component they render wrote a `{!if}`, `{!each}` or `{!expression}`,
+with or without a handler. A host reads it on the `LuatResponse` before
+`finalize`, which removes it, so it never reaches a client. Like every
+`x-luat-*` header it cannot be set with `ctx.setHeader`.

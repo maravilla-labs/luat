@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Sensitive content is reported to the host**: a page response carries the engine header `x-luat-sensitive: 1`
+  (`SENSITIVE_HEADER`) when the page, its layouts or a component rendered `{!if}`, `{!each}` or `{!expression}`,
+  with or without a sensitive handler. `finalize` removes it; `ctx.setHeader` cannot set it. Templates must be
+  recompiled for the report.
+
 ## [0.3.2] - 2026-12-05
 
 ### Added

@@ -100,6 +100,12 @@ impl AppShell {
 /// [`finalize`] (never sent) and fills `%luat.lang%` / the shell's `<html lang>`.
 pub const LANG_HEADER: &str = "x-luat-lang";
 
+/// Header a page response ([`LuatResponse::Html`]) carries, with the value
+/// `1`, when the page or its layouts rendered sensitive content (`{!if}`,
+/// `{!each}` or `{!expression}`), with or without a sensitive handler. A
+/// host reads it before [`finalize`], which removes it: it is never sent.
+pub const SENSITIVE_HEADER: &str = "x-luat-sensitive";
+
 /// The language of a page that names none.
 pub const DEFAULT_LANG: &str = "en";
 
@@ -216,6 +222,8 @@ pub fn finalize(response: LuatResponse, request: &LuatRequest, shell: &AppShell,
             body,
         } => {
             let is_fragment = headers.remove("x-luat-fragment").is_some();
+            // for the host only, read before finalizing
+            headers.remove(SENSITIVE_HEADER);
             let title = headers.remove("x-luat-title");
             // the page's language: never sent as a header, only printed into the shell
             let lang = headers.remove(LANG_HEADER);

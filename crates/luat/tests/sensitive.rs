@@ -862,3 +862,68 @@ fn each_handler_errors_fail_the_render() {
     let err = render_with(&engine, "{!each props.items as item}x{/each}", true, true).unwrap_err();
     assert!(err.to_string().contains("handler refused"), "{err}");
 }
+
+// ---- Reporting sensitive content to the host ---------------------------------
+
+fn sensitive_flag(engine: &Engine<MemoryResourceResolver>, router: &Router, path: &str) -> Option<String> {
+    let route = router.match_url(path).expect("route");
+    match engine.respond(&route, &LuatRequest::new(path, "GET")).unwrap() {
+        LuatResponse::Html { headers, .. } => headers.get(luat::SENSITIVE_HEADER).map(str::to_string),
+        other => panic!("expected html, got {other:?}"),
+    }
+}
+
+#[test]
+fn page_reports_sensitive_content_with_and_without_a_handler() {
+    for page in [
+        "<p>{!if props.f}a{/if}</p>",
+        "<p>{!if props.f}a{:else}b{/if}</p>",
+        "<ul>{!each props.items as i}<li>{i}</li>{/each}</ul>",
+        "<p>{!props.name}</p>",
+    ] {
+        let (engine, router) = app(&[("+page.luat", page)]);
+        assert_eq!(sensitive_flag(&engine, &router, "/").as_deref(), Some("1"), "{page}");
+        install(&engine);
+        assert_eq!(sensitive_flag(&engine, &router, "/").as_deref(), Some("1"), "{page} (handler)");
+    }
+}
+
+#[test]
+fn page_without_sensitive_content_reports_nothing() {
+    let (engine, router) = app(&[("+page.luat", "<p>{#if props.f}a{/if}{props.name}</p>")]);
+    assert_eq!(sensitive_flag(&engine, &router, "/"), None);
+    install(&engine);
+    assert_eq!(sensitive_flag(&engine, &router, "/"), None);
+}
+
+#[test]
+fn sensitive_content_in_a_layout_or_component_is_reported() {
+    let (engine, router) = app(&[
+        ("+layout.luat", "<main>{!if props.x}L{/if}{@html props.children}</main>"),
+        ("+page.luat", "<p>plain</p>"),
+    ]);
+    assert_eq!(sensitive_flag(&engine, &router, "/").as_deref(), Some("1"));
+
+    let (engine, router) = app(&[
+        ("Greeting.luat", "<b>{!props.name}</b>"),
+        ("+page.luat", "<script>\n  local Greeting = require(\"Greeting.luat\")\n</script>\n<Greeting name=\"x\" />"),
+    ]);
+    assert_eq!(sensitive_flag(&engine, &router, "/").as_deref(), Some("1"));
+}
+
+#[test]
+fn finalize_never_sends_the_sensitive_header() {
+    let shell = luat::AppShell::default();
+    let options = luat::ShellOptions::default();
+    let page = LuatResponse::html(200, "<p>x</p>").with_header(luat::SENSITIVE_HEADER, "1");
+    for request in [
+        LuatRequest::new("/", "GET"),
+        LuatRequest::new("/", "GET").with_headers(HashMap::from([("hx-boosted".to_string(), "true".to_string())])),
+    ] {
+        let out = luat::finalize(page.clone(), &request, &shell, &options);
+        assert!(!out.headers.contains(luat::SENSITIVE_HEADER));
+    }
+    let fragment = page.with_header("x-luat-fragment", "1");
+    let out = luat::finalize(fragment, &LuatRequest::new("/", "GET"), &shell, &options);
+    assert!(!out.headers.contains(luat::SENSITIVE_HEADER));
+}

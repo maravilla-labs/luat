@@ -138,7 +138,7 @@ pub use sensitive::{SensitiveBranch, SensitiveEach, SensitiveHandler, SensitiveV
 pub use request::LuatRequest;
 pub use response::{Headers, LuatResponse};
 pub use ctx_helpers::{parse_cookie_header, CookieJar, HttpError};
-pub use app_shell::{finalize, AppShell, HttpResponse, ShellOptions};
+pub use app_shell::{finalize, AppShell, HttpResponse, ShellOptions, SENSITIVE_HEADER};
 pub use bundle::{App, Bundle, BundleHeader, BUNDLE_ABI};
 pub use router::{Route, Router};
 pub use runtime::{ApiResult, LoadResult, Runtime};

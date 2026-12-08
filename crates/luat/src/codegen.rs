@@ -632,6 +632,7 @@ impl LuaCodeGenerator {
         self.write_line("do");
         self.indent();
         self.write_line("-- sensitive");
+        self.write_line("runtime.sensitive_rendered = true");
 
         self.write_line(&format!("local function {}(__write)", then_fn));
         self.indent();
@@ -689,6 +690,7 @@ impl LuaCodeGenerator {
         let expr = expression.content.trim();
         let source_line = expression.span.line;
 
+        self.write_line("runtime.sensitive_rendered = true");
         self.write_line_with_source("if runtime.sensitive then", source_line);
         self.indent();
         self.write_line_with_source(
@@ -729,6 +731,7 @@ impl LuaCodeGenerator {
         self.write_line("do");
         self.indent();
         self.write_line("-- sensitive");
+        self.write_line("runtime.sensitive_rendered = true");
         self.write_line("local __sh = runtime.sensitive");
         self.write_line("if __sh then");
         self.indent();

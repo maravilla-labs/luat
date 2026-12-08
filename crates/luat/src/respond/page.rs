@@ -114,12 +114,22 @@ impl<R: ResourceResolver> Engine<R> {
 
     /// Builds the HTML response with the status set by `ctx.setStatus` (or
     /// a load function's `status`), 200 by default, adding `x-luat-title`
-    /// when a template or load function set `view_title`. Headers from
+    /// when a template or load function set `view_title`, and
+    /// [`SENSITIVE_HEADER`](crate::app_shell::SENSITIVE_HEADER) when the
+    /// page or its layouts rendered sensitive content. Headers from
     /// `ctx.setHeader` are added later, with the cookies.
     fn page_response(&self, body: String, request_runtime: &Table, jar: &CookieJar) -> Result<LuatResponse> {
         let mut headers = Headers::new();
         if let Some(title) = view_title(request_runtime) {
             headers.insert("x-luat-title", title);
+        }
+        if request_runtime
+            .get::<Option<bool>>("sensitive_rendered")
+            .ok()
+            .flatten()
+            .unwrap_or(false)
+        {
+            headers.insert(crate::app_shell::SENSITIVE_HEADER, "1");
         }
         Ok(LuatResponse::html_with_headers(jar.status().unwrap_or(200), body, headers))
     }
